@@ -232,3 +232,50 @@ describe("fetchJson — the untouched paths", () => {
     expect(result).toEqual({ ok: false, reason: "getaddrinfo ENOTFOUND" });
   });
 });
+
+/** The shape undici rejects with: a bare `fetch failed` whose `cause` holds the real error. */
+function fetchFailed(cause: unknown): typeof fetch {
+  return (() => Promise.reject(new TypeError("fetch failed", { cause }))) as typeof fetch;
+}
+
+describe("fetchJson — a transport error carries its cause (#473)", () => {
+  it("appends the cause's message to undici's bare `fetch failed`", async () => {
+    const cause = Object.assign(new Error("getaddrinfo ENOTFOUND api.binance.com"), {
+      code: "ENOTFOUND",
+    });
+    const result = await fetchJson("https://example.invalid/x", {
+      ...OPTS,
+      fetchImpl: fetchFailed(cause),
+    });
+    expect(result).toEqual({
+      ok: false,
+      reason: "fetch failed — getaddrinfo ENOTFOUND api.binance.com",
+    });
+  });
+
+  it("falls back to the cause's code when its message is empty", async () => {
+    // Node's happy-eyeballs connect rejects with an AggregateError whose message is
+    // "" and whose `code` is the first attempt's.
+    const cause = Object.assign(
+      new AggregateError(
+        [new Error("connect ENETUNREACH 1.2.3.4:443"), new Error("connect ENETUNREACH ::1:443")],
+        "",
+      ),
+      { code: "ENETUNREACH" },
+    );
+    const result = await fetchJson("https://example.invalid/x", {
+      ...OPTS,
+      fetchImpl: fetchFailed(cause),
+    });
+    expect(result).toEqual({ ok: false, reason: "fetch failed — ENETUNREACH" });
+  });
+
+  it("clips a long cause like any other provider text", async () => {
+    const result = await fetchJson("https://example.invalid/x", {
+      ...OPTS,
+      fetchImpl: fetchFailed(new Error("z".repeat(500))),
+    });
+    if (result.ok) throw new Error("expected a failure result");
+    expect(result.reason).toBe(`fetch failed — ${"z".repeat(200)}…`);
+  });
+});
