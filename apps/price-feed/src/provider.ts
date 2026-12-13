@@ -140,10 +140,33 @@ export async function fetchJson(
     if (error instanceof Error && error.name === "AbortError") {
       return { ok: false, reason: `request timed out after ${options.timeoutMs}ms` };
     }
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    if (!(error instanceof Error)) {
+      return { ok: false, reason: String(error) };
+    }
+    const cause = causeText(error.cause);
+    return { ok: false, reason: cause === "" ? error.message : `${error.message} — ${cause}` };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The underlying reason behind a transport error, or `""` when there is none.
+ *
+ * undici rejects every connection-level failure with the same outer `TypeError:
+ * fetch failed` and puts what actually went wrong (`getaddrinfo ENOTFOUND …`,
+ * `connect ECONNREFUSED …`, a connect timeout) on `cause`. Without it, a run that
+ * fails on every symbol cannot tell "no network" from a provider refusing it (#473).
+ * Node's happy-eyeballs connect rejects with an `AggregateError` whose message is
+ * empty, so its `code` stands in. Clipped like any provider text.
+ */
+function causeText(cause: unknown): string {
+  if (cause instanceof Error) {
+    if (cause.message.trim() !== "") return clip(cause.message);
+    const code = (cause as { code?: unknown }).code;
+    return typeof code === "string" ? code : "";
+  }
+  return typeof cause === "string" ? clip(cause) : "";
 }
 
 /**
